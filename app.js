@@ -151,6 +151,7 @@
     if (b.text && style === "leather") style = "paper";
     const s = document.createElement("button");
     s.className = `spine s-${style}`;
+    s.dataset.id = id;
     s.style.cssText = `--c:${b.color};--h:${b.h}px;--w:${b.w}px`;
     s.setAttribute("aria-label", `${b.title} — ${b.author}`);
     s.innerHTML = spineHTML(b, style);
@@ -224,13 +225,63 @@
     const total = CATALOG.length;
     nav.innerHTML = `<a class="nav-brand" href="#top">The Gilded Spine</a><span class="nav-count">${fmt(total)} free books</span>` +
       GENRES.filter((g) => CATALOG.some((b) => b.genre === g.key))
-        .map((g) => `<a href="#g-${g.key}">${esc(g.name)}</a>`).join("");
+        .map((g) => `<a href="#g-${g.key}">${esc(g.name)}</a>`).join("") +
+      `<div class="search" role="search"><input id="searchBox" type="search" placeholder="Search title or author…" autocomplete="off" aria-label="Search books" aria-controls="searchList"><ul id="searchList" class="search-list" role="listbox" hidden></ul></div>`;
     nav.addEventListener("click", (e) => {
       const a = e.target.closest("a"); if (!a) return;
       e.preventDefault();
       if (a.classList.contains("nav-brand")) return window.scrollTo({ top: 0, behavior: "smooth" });
       const el = document.querySelector(a.getAttribute("href"));
       window.scrollTo({ top: el.getBoundingClientRect().top + scrollY - 90, behavior: "smooth" });
+    });
+  }
+
+  /* ---------------- Pretraga ---------------- */
+  const norm = (x) => String(x).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const genreName = Object.fromEntries(GENRES.map((g) => [g.key, g.name]));
+  const INDEX = CATALOG.map((b) => ({ b, t: norm(b.title), a: norm(b.author), all: norm(`${b.title} ${b.spine} ${b.author} ${genreName[b.genre]}`) }));
+
+  function findBooks(q) {
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    return INDEX.filter((x) => words.every((w) => x.all.includes(w)))
+      .map((x) => ({ b: x.b, score: (x.t.startsWith(words[0]) ? 0 : x.t.includes(words.join(" ")) ? 1 : x.a.includes(words[0]) ? 2 : 3) }))
+      .sort((p, q2) => p.score - q2.score)
+      .slice(0, 8).map((x) => x.b);
+  }
+
+  function setupSearch() {
+    const box = $("#searchBox"), list = $("#searchList");
+    let hits = [], sel = 0;
+    const show = () => {
+      hits = findBooks(box.value); sel = 0;
+      if (!box.value.trim()) { list.hidden = true; return; }
+      list.innerHTML = hits.length
+        ? hits.map((b, i) => `<li role="option" data-i="${i}" class="${i === sel ? "on" : ""}" style="--c:${b.color}"><span class="sr-swatch"></span><span class="sr-t">${esc(b.spine || b.title)}</span><span class="sr-a">${esc(b.author)} · ${esc(genreName[b.genre])}</span></li>`).join("")
+        : `<li class="sr-none">No book matches “${esc(box.value.trim())}”</li>`;
+      list.hidden = false;
+    };
+    const mark = () => list.querySelectorAll("li[data-i]").forEach((li) => li.classList.toggle("on", +li.dataset.i === sel));
+    const pick = (b) => {
+      list.hidden = true; box.blur();
+      const sp = document.querySelector(`.spine[data-id="${b.id}"]`);
+      if (!sp) return;
+      window.scrollTo({ top: sp.getBoundingClientRect().top + scrollY - innerHeight / 2 + sp.offsetHeight / 2, behavior: "smooth" });
+      sp.classList.remove("found"); void sp.offsetWidth; sp.classList.add("found");
+      setTimeout(() => { sp.classList.remove("found"); openBook(b, sp); }, 1100);
+    };
+    box.addEventListener("input", show);
+    box.addEventListener("focus", () => box.value.trim() && show());
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" && hits.length) { sel = (sel + 1) % hits.length; mark(); e.preventDefault(); }
+      else if (e.key === "ArrowUp" && hits.length) { sel = (sel - 1 + hits.length) % hits.length; mark(); e.preventDefault(); }
+      else if (e.key === "Enter" && hits[sel]) pick(hits[sel]);
+      else if (e.key === "Escape") { box.value = ""; list.hidden = true; box.blur(); }
+    });
+    list.addEventListener("mousedown", (e) => { const li = e.target.closest("li[data-i]"); if (li) { e.preventDefault(); pick(hits[+li.dataset.i]); } });
+    box.addEventListener("blur", () => setTimeout(() => (list.hidden = true), 120));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "/" && !current && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") { e.preventDefault(); box.focus(); }
     });
   }
 
@@ -466,6 +517,7 @@
   });
 
   renderNav();
+  setupSearch();
   renderShelves();
   lastW = $("#shelves").clientWidth;
 
